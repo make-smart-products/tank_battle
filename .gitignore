@@ -1,0 +1,4 @@
+/dist/
+*.exe
+/.ai-workspace/
+/PROJECT_STATE.md
