@@ -18,6 +18,7 @@ type particle struct {
 	cue presentation.Cue
 }
 type soundboard struct {
+	tread            treadVoice
 	ctx              *audio.Context
 	music            *audio.Player
 	pcm              [4][]byte

@@ -53,6 +53,8 @@ func (a *app) start(coop bool) {
 }
 func (a *app) Update() error {
 	a.audio.update()
+	beforeMotion := a.motionBefore()
+	defer func() { a.audio.updateTread(motionCount(beforeMotion, a.motionBefore())) }()
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	}
@@ -180,6 +182,10 @@ func tank(s *ebiten.Image, t game.Tank, c color.Color) {
 	rect(s, p.X-1, p.Y+bar-1, 3, 3, c)
 }
 func (a *app) Draw(s *ebiten.Image) {
+	a.captureSignalArt()
+	a.drawFrame(s, a.campaign.World.Level.Name == visualPilotLevel)
+}
+func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 	a.draws++
 	w := a.campaign.World
 	s.Fill(rgb(32, 39, 50))
@@ -210,6 +216,10 @@ func (a *app) Draw(s *ebiten.Image) {
 	}
 	for y, row := range w.Tiles {
 		for x, c := range row {
+			if detail {
+				pilotArt.cell(s, c, x, y, w.Tick)
+				continue
+			}
 			sx, sy := x*game.Cell, y*game.Cell+bar
 			switch c {
 			case '#':
@@ -253,16 +263,28 @@ func (a *app) Draw(s *ebiten.Image) {
 		rect(s, w.Player.Pos.X-7, w.Player.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 	}
 	if w.Lives > 0 {
-		sprite(s, w.Player, rgb(104, 206, 164), w.Tick)
+		if detail {
+			pilotArt.tank(s, w.Player, artP1, false)
+		} else {
+			sprite(s, w.Player, rgb(104, 206, 164), w.Tick)
+		}
 	}
 	if w.Coop && w.Second.Lives > 0 {
 		t := w.Second.Tank
 		if w.Tick < w.Second.ShieldUntil {
 			rect(s, t.Pos.X-7, t.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 		}
-		sprite(s, t, rgb(89, 157, 245), w.Tick)
+		if detail {
+			pilotArt.tank(s, t, artP2, false)
+		} else {
+			sprite(s, t, rgb(89, 157, 245), w.Tick)
+		}
 	}
 	for _, e := range w.Foes {
+		if detail {
+			pilotArt.tank(s, e, int(e.Kind), w.Tiles[e.Pos.Y/game.Cell][e.Pos.X/game.Cell] == '^')
+			continue
+		}
 		c := rgb(239, 144, 116)
 		switch e.Kind {
 		case game.Scout:
@@ -279,6 +301,10 @@ func (a *app) Draw(s *ebiten.Image) {
 	}
 	a.drawEffects(s)
 	for _, b := range w.Shots {
+		if detail {
+			pilotArt.shot(s, b)
+			continue
+		}
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
 	if w.Coop {
