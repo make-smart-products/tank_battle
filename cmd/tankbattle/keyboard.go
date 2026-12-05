@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/make-smart-products/tank_battle/internal/game"
 )
@@ -91,7 +90,7 @@ func (a *app) saveKeys(success string) {
 
 func (a *app) drawSettings(s *ebiten.Image) {
 	rect(s, 15, 18, 210, 185, rgb(19, 28, 37))
-	ebitenutil.DebugPrintAt(s, "KEYBOARD SETTINGS", 26, 25)
+	a.label(s, "KEYBOARD SETTINGS", 26, 25)
 	for p, keys := range a.keys {
 		for action, key := range keys {
 			row := p*int(game.ActionCount) + action
@@ -99,10 +98,10 @@ func (a *app) drawSettings(s *ebiten.Image) {
 			if row == a.selected {
 				rect(s, 22, y-1, 196, 11, rgb(46, 81, 99))
 			}
-			ebitenutil.DebugPrintAt(s, fmt.Sprintf("P%d %-5s %s", p+1, game.Action(action).Label(), key), 28, y)
+			a.label(s, fmt.Sprintf("P%d %-5s %s", p+1, a.tr(game.Action(action).Label()), key), 28, y)
 		}
 	}
-	ebitenutil.DebugPrintAt(s, a.keyMessage, 25, 167)
-	ebitenutil.DebugPrintAt(s, "ENTER CHANGE | BACKSPACE RESET", 25, 181)
-	ebitenutil.DebugPrintAt(s, "ESC: BACK", 25, 192)
+	a.label(s, a.keyMessage, 25, 167)
+	a.label(s, "ENTER CHANGE | BACKSPACE RESET", 25, 181)
+	a.label(s, "ESC: BACK", 25, 192)
 }

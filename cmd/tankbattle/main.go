@@ -6,7 +6,6 @@ import (
 	"log"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/make-smart-products/tank_battle/assets"
@@ -16,6 +15,12 @@ import (
 const bar = 20
 
 type app struct {
+	profile                                     game.Profile
+	practice, selectLevel                       bool
+	practiceLevel                               int
+	progressPath, progressNotice                string
+	records, recorded                           bool
+	recordsMode                                 int
 	audio                                       soundboard
 	effects                                     []particle
 	campaign                                    *game.Campaign
@@ -41,12 +46,23 @@ func (a *app) start(coop bool) {
 		a.campaign, _ = game.NewCampaign(a.levels)
 	}
 	a.menu = false
+	a.recorded = false
+	a.practice = false
+	a.progressNotice = ""
 	a.suppressEnter = ebiten.IsKeyPressed(ebiten.KeyEnter)
 }
 func (a *app) Update() error {
 	a.audio.update()
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
+	}
+	if a.selectLevel {
+		a.updatePractice()
+		return nil
+	}
+	if a.records {
+		a.updateRecords()
+		return nil
 	}
 	if a.settings {
 		a.updateSettings()
@@ -55,6 +71,22 @@ func (a *app) Update() error {
 	confirm := inpututil.IsKeyJustPressed(ebiten.KeyEnter)
 	if a.menu {
 		switch {
+		case inpututil.IsKeyJustPressed(ebiten.KeyL):
+			if a.profile.Language == "ru" {
+				a.profile.Language = "en"
+			} else {
+				a.profile.Language = "ru"
+			}
+			a.saveProfile()
+		case inpututil.IsKeyJustPressed(ebiten.KeyC):
+			a.resume(0)
+		case inpututil.IsKeyJustPressed(ebiten.KeyV):
+			a.resume(1)
+		case inpututil.IsKeyJustPressed(ebiten.KeyP):
+			a.selectLevel = true
+			a.practiceLevel = 0
+		case inpututil.IsKeyJustPressed(ebiten.KeyF4):
+			a.records = true
 		case inpututil.IsKeyJustPressed(ebiten.KeyF1):
 			a.settings = true
 			if a.keyMessage == "" {
@@ -77,14 +109,23 @@ func (a *app) Update() error {
 		return nil
 	}
 	w := a.campaign.World
-	if confirm && w.Status == game.Won {
+	if confirm && w.Status == game.Won && !a.practice {
 		a.campaign.Advance()
+		if a.campaign.Finished {
+			a.profile.Saves[a.mode()] = nil
+			a.record(true)
+		} else {
+			s := a.campaign.Checkpoint()
+			a.profile.Saves[a.mode()] = &s
+			a.saveProfile()
+		}
 		a.effects = nil
 		a.suppressEnter = true
 		return nil
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
 		a.campaign.Retry()
+		a.recorded = false
 		a.effects = nil
 		return nil
 	}
@@ -121,6 +162,9 @@ func (a *app) Update() error {
 		w.Step(first)
 	}
 	a.after(f)
+	if w.Status == game.Lost && !a.practice {
+		a.record(false)
+	}
 	return nil
 }
 func rgb(r, g, b uint8) color.RGBA { return color.RGBA{R: r, G: g, B: b, A: 255} }
@@ -139,6 +183,14 @@ func (a *app) Draw(s *ebiten.Image) {
 	a.draws++
 	w := a.campaign.World
 	s.Fill(rgb(32, 39, 50))
+	if a.selectLevel {
+		a.drawPractice(s)
+		return
+	}
+	if a.records {
+		a.drawRecords(s)
+		return
+	}
 	if a.settings {
 		a.drawSettings(s)
 		return
@@ -146,11 +198,13 @@ func (a *app) Draw(s *ebiten.Image) {
 	if a.menu {
 		a.menuDraws++
 		rect(s, 27, 52, 186, 113, rgb(19, 28, 37))
-		ebitenutil.DebugPrintAt(s, "TANK BATTLE - 8-BIT", 57, 65)
-		ebitenutil.DebugPrintAt(s, "CAMPAIGN: 5 ORIGINAL MAPS", 45, 83)
-		ebitenutil.DebugPrintAt(s, "ENTER: SOLO   2: CO-OP", 48, 105)
-		ebitenutil.DebugPrintAt(s, "F1: KEY SETTINGS", 69, 127)
-		ebitenutil.DebugPrintAt(s, "ESC: PAUSE   F11: FULLSCREEN", 36, 145)
+		a.label(s, "TANK BATTLE - 8-BIT", 57, 65)
+		a.label(s, "35 ORIGINAL MAPS", 45, 79)
+		a.label(s, "ENTER: SOLO   2: CO-OP", 34, 93)
+		a.label(s, "C: CONTINUE SOLO  V: CO-OP", 35, 108)
+		a.label(s, "F1: KEYS   F4: RECORDS   L: RU", 35, 123)
+		a.label(s, "P: LEVEL SELECT", 35, 137)
+		a.label(s, a.progressNotice, 4, 205)
 		a.audioStatus(s, 175)
 		return
 	}
@@ -189,7 +243,7 @@ func (a *app) Draw(s *ebiten.Image) {
 		x, y := p.Pos.X, p.Pos.Y+bar
 		rect(s, x-6, y-6, 12, 12, rgb(237, 185, 74))
 		rect(s, x-4, y-4, 8, 8, rgb(35, 45, 53))
-		ebitenutil.DebugPrintAt(s, fmt.Sprint(p.Kind), x-3, y-6)
+		a.label(s, fmt.Sprint(p.Kind), x-3, y-6)
 	}
 	if w.Tick < w.FortifyUntil {
 		rect(s, w.Base.X-8, w.Base.Y+bar-8, 16, 2, rgb(105, 222, 224))
@@ -228,18 +282,18 @@ func (a *app) Draw(s *ebiten.Image) {
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
 	if w.Coop {
-		ebitenutil.DebugPrintAt(s, fmt.Sprintf("%d/%d P1:%d P2:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Second.Lives, w.Score, len(w.Foes)), 4, 0)
+		a.label(s, fmt.Sprintf("%d/%d P1:%d P2:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Second.Lives, w.Score, len(w.Foes)), 4, 0)
 	} else {
-		ebitenutil.DebugPrintAt(s, fmt.Sprintf("%d/%d L:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Score, len(w.Foes)), 4, 0)
+		a.label(s, fmt.Sprintf("%d/%d L:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Score, len(w.Foes)), 4, 0)
 	}
-	second := w.Level.Name + " | BASE OK"
+	second := a.levelName(a.campaign.Index) + " | " + a.tr("BASE OK")
 	if w.BaseDestroyed {
-		second = w.Level.Name + " | BASE LOST"
+		second = a.levelName(a.campaign.Index) + " | " + a.tr("BASE LOST")
 	}
 	if w.Tick < w.LastPickupUntil {
-		second = "BONUS: " + w.LastPickup.Label()
+		second = a.tr("BONUS: ") + a.tr(w.LastPickup.Label())
 	}
-	ebitenutil.DebugPrintAt(s, second, 4, 9)
+	a.label(s, second, 4, 9)
 	active := ""
 	if w.Tick < w.ShieldUntil {
 		active += "SHIELD "
@@ -258,13 +312,17 @@ func (a *app) Draw(s *ebiten.Image) {
 	}
 	if active != "" {
 		rect(s, 0, bar+1, 240, 10, rgb(19, 28, 37))
-		ebitenutil.DebugPrintAt(s, active, 4, bar)
+		a.label(s, active, 4, bar)
 	}
 	label := ""
 	switch w.Status {
 	case game.Paused:
 		label = "PAUSED | ESC OR R"
 	case game.Won:
+		if a.practice {
+			label = "PRACTICE CLEAR | R OR M"
+			break
+		}
 		if a.campaign.Finished {
 			label = "CAMPAIGN COMPLETE | M"
 		} else if a.campaign.Index+1 == a.campaign.Count() {
@@ -277,12 +335,19 @@ func (a *app) Draw(s *ebiten.Image) {
 	}
 	if label != "" {
 		rect(s, 18, 107, 204, 22, rgb(16, 22, 31))
-		ebitenutil.DebugPrintAt(s, label, (240-6*len(label))/2, 113)
+		a.drawLabel(s, label, 120, 113, true)
 	}
 }
 func main() {
 	var levels []game.Level
-	for _, raw := range assets.Campaign() {
+	if e := initFont(); e != nil {
+		log.Fatal(e)
+	}
+	maps, e := assets.FullCampaign()
+	if e != nil {
+		log.Fatal(e)
+	}
+	for _, raw := range maps {
 		l, err := game.Parse(raw)
 		if err != nil {
 			log.Fatal(err)
@@ -295,7 +360,13 @@ func main() {
 	}
 	config, configErr := game.KeyConfigPath()
 	keys, loadErr := game.LoadKeyConfig(config)
-	a := &app{campaign: c, levels: levels, menu: true, keys: keys, keyConfigPath: config}
+	progress, pathErr := game.ProgressPath()
+	profile, profileErr := game.LoadProgress(progress, len(levels))
+	a := &app{campaign: c, levels: levels, menu: true, keys: keys, keyConfigPath: config, profile: profile, progressPath: progress}
+	if pathErr != nil || profileErr != nil {
+		a.progressPath = ""
+		a.progressNotice = "SAVE UNAVAILABLE"
+	}
 	if configErr != nil || loadErr != nil {
 		a.keyMessage = "DEFAULTS: SETTINGS UNAVAILABLE"
 	}
@@ -315,7 +386,7 @@ func main() {
 	w, h := a.Layout(0, 0)
 	ebiten.SetTPS(60)
 	ebiten.SetWindowSize(w*3, h*3)
-	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | PRESENTATION 0.3.0")
+	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | CAMPAIGN 0.5.0")
 	if err := ebiten.RunGame(a); err != nil {
 		log.Fatal(err)
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/audio"
-	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/make-smart-products/tank_battle/internal/game"
 	"github.com/make-smart-products/tank_battle/internal/presentation"
@@ -206,5 +205,9 @@ func (a *app) DrawFinalScreen(screen ebiten.FinalScreen, offscreen *ebiten.Image
 	screen.DrawImage(offscreen, o)
 }
 func (a *app) audioStatus(s *ebiten.Image, y int) {
-	ebitenutil.DebugPrintAt(s, fmt.Sprintf("F2 MUSIC %d  F3 SFX %d", a.audio.musicVol, a.audio.sfxVol), 32, y)
+	label := "F2 MUSIC %d  F3 SFX %d"
+	if a.profile.Language == "ru" {
+		label = "F2 МУЗЫКА %d  F3 ЭФФЕКТЫ %d"
+	}
+	a.label(s, fmt.Sprintf(label, a.audio.musicVol, a.audio.sfxVol), 32, y)
 }
