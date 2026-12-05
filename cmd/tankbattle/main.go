@@ -16,6 +16,8 @@ import (
 const bar = 20
 
 type app struct {
+	audio                                       soundboard
+	effects                                     []particle
 	campaign                                    *game.Campaign
 	levels                                      []game.Level
 	menu                                        bool
@@ -32,6 +34,7 @@ func (a *app) Layout(_, _ int) (int, int) {
 	return len(a.levels[0].Rows[0]) * game.Cell, len(a.levels[0].Rows)*game.Cell + bar
 }
 func (a *app) start(coop bool) {
+	a.effects = nil
 	if coop {
 		a.campaign, _ = game.NewCoopCampaign(a.levels)
 	} else {
@@ -41,6 +44,7 @@ func (a *app) start(coop bool) {
 	a.suppressEnter = ebiten.IsKeyPressed(ebiten.KeyEnter)
 }
 func (a *app) Update() error {
+	a.audio.update()
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	}
@@ -75,11 +79,13 @@ func (a *app) Update() error {
 	w := a.campaign.World
 	if confirm && w.Status == game.Won {
 		a.campaign.Advance()
+		a.effects = nil
 		a.suppressEnter = true
 		return nil
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
 		a.campaign.Retry()
+		a.effects = nil
 		return nil
 	}
 	if !ebiten.IsKeyPressed(ebiten.KeyEnter) {
@@ -108,11 +114,13 @@ func (a *app) Update() error {
 			return ebiten.Termination
 		}
 	}
+	f := before(w)
 	if w.Coop {
 		w.StepCoop(first, second)
 	} else {
 		w.Step(first)
 	}
+	a.after(f)
 	return nil
 }
 func rgb(r, g, b uint8) color.RGBA { return color.RGBA{R: r, G: g, B: b, A: 255} }
@@ -143,6 +151,7 @@ func (a *app) Draw(s *ebiten.Image) {
 		ebitenutil.DebugPrintAt(s, "ENTER: SOLO   2: CO-OP", 48, 105)
 		ebitenutil.DebugPrintAt(s, "F1: KEY SETTINGS", 69, 127)
 		ebitenutil.DebugPrintAt(s, "ESC: PAUSE   F11: FULLSCREEN", 36, 145)
+		a.audioStatus(s, 175)
 		return
 	}
 	for y, row := range w.Tiles {
@@ -190,14 +199,14 @@ func (a *app) Draw(s *ebiten.Image) {
 		rect(s, w.Player.Pos.X-7, w.Player.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 	}
 	if w.Lives > 0 {
-		tank(s, w.Player, rgb(104, 206, 164))
+		sprite(s, w.Player, rgb(104, 206, 164), w.Tick)
 	}
 	if w.Coop && w.Second.Lives > 0 {
 		t := w.Second.Tank
 		if w.Tick < w.Second.ShieldUntil {
 			rect(s, t.Pos.X-7, t.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 		}
-		tank(s, t, rgb(89, 157, 245))
+		sprite(s, t, rgb(89, 157, 245), w.Tick)
 	}
 	for _, e := range w.Foes {
 		c := rgb(239, 144, 116)
@@ -212,8 +221,9 @@ func (a *app) Draw(s *ebiten.Image) {
 		if w.Tiles[e.Pos.Y/game.Cell][e.Pos.X/game.Cell] == '^' {
 			c = rgb(79, 127, 96)
 		}
-		tank(s, e, c)
+		sprite(s, e, c, w.Tick)
 	}
+	a.drawEffects(s)
 	for _, b := range w.Shots {
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
@@ -295,10 +305,17 @@ func main() {
 			a.smokeCoop = s == "--smoke-coop"
 		}
 	}
+	a.audio.enabled = a.smokeFrames == 0
+	for _, arg := range args() {
+		if arg == "--mute" {
+			a.audio.enabled = false
+		}
+	}
+	a.audio.musicVol, a.audio.sfxVol = 50, 75
 	w, h := a.Layout(0, 0)
 	ebiten.SetTPS(60)
 	ebiten.SetWindowSize(w*3, h*3)
-	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | LOCAL CO-OP 0.2.0")
+	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | PRESENTATION 0.3.0")
 	if err := ebiten.RunGame(a); err != nil {
 		log.Fatal(err)
 	}
