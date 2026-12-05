@@ -36,7 +36,18 @@ type Input struct {
 	Move                 Dir
 	Fire, Pause, Restart bool
 }
+type EnemyKind uint8
+
+const (
+	Standard EnemyKind = iota
+	Scout
+	Armor
+	Gunner
+)
+
 type Tank struct {
+	Kind     EnemyKind
+	Health   int
 	Pos      Point
 	Facing   Dir
 	Cooldown int
@@ -51,14 +62,21 @@ type Level struct {
 	Rows []string
 }
 type World struct {
-	Level              Level
-	Tiles              [][]byte
-	Player             Tank
-	Foes               []Tank
-	Shots              []Shot
-	Base               Point
-	Status             Status
-	Lives, Score, Tick int
+	Level                                                          Level
+	Tiles                                                          [][]byte
+	Player                                                         Tank
+	Foes                                                           []Tank
+	Shots                                                          []Shot
+	Base                                                           Point
+	Status                                                         Status
+	Lives, Score, Tick                                             int
+	Pickups                                                        []Pickup
+	ShieldUntil, PowerUntil, SpeedUntil, FreezeUntil, FortifyUntil int
+	LastPickup                                                     BonusKind
+	BaseDestroyed                                                  bool
+	Slide                                                          Dir
+	SlideTicks                                                     int
+	LastPickupUntil                                                int
 }
 
 func Parse(raw []byte) (Level, error) {
@@ -88,12 +106,12 @@ func Parse(raw []byte) (Level, error) {
 				return l, fmt.Errorf("open perimeter")
 			}
 			switch c {
-			case '#', '+', '.':
+			case '#', '+', '.', '1', '2', '3', '4', '5', '6', '7', '~', '^', '=':
 			case 'p':
 				player++
 			case 'B':
 				base++
-			case 'e':
+			case 'e', 'f', 'h', 'g':
 				foes++
 			default:
 				return l, fmt.Errorf("unknown tile %q", c)
@@ -115,8 +133,20 @@ func New(l Level) *World {
 			case 'p':
 				w.Player = Tank{Pos: p, Facing: North}
 				tiles[x] = '.'
-			case 'e':
-				w.Foes = append(w.Foes, Tank{Pos: p, Facing: South, Cooldown: 20 + 20*len(w.Foes)})
+			case 'e', 'f', 'h', 'g':
+				kind, hp := Standard, 1
+				switch c {
+				case 'f':
+					kind = Scout
+				case 'h':
+					kind, hp = Armor, 2
+				case 'g':
+					kind = Gunner
+				}
+				w.Foes = append(w.Foes, Tank{Pos: p, Facing: South, Cooldown: 20 + 20*len(w.Foes), Kind: kind, Health: hp})
+				tiles[x] = '.'
+			case '1', '2', '3', '4', '5', '6', '7':
+				w.Pickups = append(w.Pickups, Pickup{Kind: BonusKind(c - '0'), Pos: p})
 				tiles[x] = '.'
 			case 'B':
 				w.Base = p
@@ -149,7 +179,7 @@ func (w *World) tile(p Point) byte {
 func (w *World) walkable(p Point) bool {
 	for _, dx := range []int{-5, 5} {
 		for _, dy := range []int{-5, 5} {
-			if w.tile(Point{p.X + dx, p.Y + dy}) != '.' {
+			if c := w.tile(Point{p.X + dx, p.Y + dy}); c != '.' && c != '^' && c != '=' {
 				return false
 			}
 		}
@@ -183,6 +213,11 @@ func (w *World) fire(t *Tank, friendly bool) {
 	t.Cooldown = 20
 	if !friendly {
 		t.Cooldown = 80
+		if t.Kind == Gunner {
+			t.Cooldown = 50
+		}
+	} else if w.Tick < w.PowerUntil {
+		t.Cooldown = 9
 	}
 	w.Shots = append(w.Shots, Shot{Pos: Delta(t.Pos, t.Facing, 5), Heading: t.Facing, Friendly: friendly})
 }
@@ -237,8 +272,9 @@ func (w *World) shots() {
 				w.Tiles[s.Pos.Y/Cell][s.Pos.X/Cell] = '.'
 				alive = false
 			case 'B':
-				if !s.Friendly {
+				if !s.Friendly && w.Tick >= w.FortifyUntil {
 					w.Status = Lost
+					w.BaseDestroyed = true
 				}
 				alive = false
 			}
@@ -248,15 +284,23 @@ func (w *World) shots() {
 			if s.Friendly {
 				for i, e := range w.Foes {
 					if overlaps(s.Pos, e.Pos, 5) {
-						w.Foes = append(w.Foes[:i], w.Foes[i+1:]...)
-						w.Score += 100
+						if e.Health > 1 {
+							w.Foes[i].Health--
+						} else {
+							w.Foes = append(w.Foes[:i], w.Foes[i+1:]...)
+							w.Score += 100
+						}
 						alive = false
 						break
 					}
 				}
 			} else if overlaps(s.Pos, w.Player.Pos, 5) {
-				w.Lives--
 				alive = false
+				if w.Tick < w.ShieldUntil {
+					break
+				}
+				w.Lives--
+				w.SlideTicks = 0
 				if w.Lives == 0 {
 					w.Status = Lost
 				} else {
@@ -301,24 +345,51 @@ func (w *World) Step(in Input) {
 	if w.Player.Cooldown > 0 {
 		w.Player.Cooldown--
 	}
-	w.move(&w.Player, in.Move, 2, -1)
+	speed := 2
+	if w.Tick < w.SpeedUntil {
+		speed = 3
+	}
+	direction := in.Move
+	if direction == Stay && w.SlideTicks > 0 {
+		direction = w.Slide
+		w.SlideTicks--
+	}
+	if w.move(&w.Player, direction, speed, -1) {
+		if w.tile(w.Player.Pos) == '=' && in.Move != Stay {
+			w.Slide, w.SlideTicks = direction, 6
+		}
+	} else {
+		w.SlideTicks = 0
+	}
+	w.collect()
 	if in.Fire {
 		w.fire(&w.Player, true)
 	}
-	for i := range w.Foes {
-		e := &w.Foes[i]
-		if e.Cooldown > 0 {
-			e.Cooldown--
-		}
-		if (w.Tick+i)%2 == 0 {
-			for k := range 4 {
-				if w.move(e, Dir(1+(int(e.Facing)-1+k)%4), 1, i) {
-					break
+	if len(w.Foes) == 0 {
+		w.Status = Won
+		w.Shots = nil
+		return
+	}
+	if w.Tick >= w.FreezeUntil {
+		for i := range w.Foes {
+			e := &w.Foes[i]
+			if e.Cooldown > 0 {
+				e.Cooldown--
+			}
+			if (w.Tick+i)%2 == 0 {
+				speed := 1
+				if e.Kind == Scout {
+					speed = 2
+				}
+				for k := range 4 {
+					if w.move(e, Dir(1+(int(e.Facing)-1+k)%4), speed, i) {
+						break
+					}
 				}
 			}
-		}
-		if w.Tick > 45 {
-			w.fire(e, false)
+			if w.Tick > 45 {
+				w.fire(e, false)
+			}
 		}
 	}
 	w.shots()
