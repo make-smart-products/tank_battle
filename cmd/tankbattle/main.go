@@ -183,7 +183,7 @@ func tank(s *ebiten.Image, t game.Tank, c color.Color) {
 }
 func (a *app) Draw(s *ebiten.Image) {
 	a.captureSignalArt()
-	a.drawFrame(s, a.campaign.World.Level.Name == visualPilotLevel)
+	a.drawFrame(s, true)
 }
 func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 	a.draws++
@@ -307,6 +307,9 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 		}
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
+	if detail {
+		drawSignalHUD(s)
+	}
 	if w.Coop {
 		a.label(s, fmt.Sprintf("%d/%d P1:%d P2:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Second.Lives, w.Score, len(w.Foes)), 4, 0)
 	} else {
@@ -412,7 +415,7 @@ func main() {
 	w, h := a.Layout(0, 0)
 	ebiten.SetTPS(60)
 	ebiten.SetWindowSize(w*3, h*3)
-	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | CAMPAIGN 0.5.0")
+	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | CAMPAIGN 0.9.0")
 	if err := ebiten.RunGame(a); err != nil {
 		log.Fatal(err)
 	}

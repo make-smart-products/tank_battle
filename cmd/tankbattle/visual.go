@@ -215,7 +215,7 @@ func (a *signalArt) cell(s *ebiten.Image, bit byte, col, row, tick int) {
 	}
 	key := uint32(bit)*16 + uint32(seed*4+wave)
 	if a.tiles[key] == nil {
-		a.tiles[key] = ebiten.NewImageFromImage(artTile(bit, seed, wave))
+		a.tiles[key] = ebiten.NewImageFromImage(signalTile16(bit, seed, wave))
 	}
 	drawArtImage(s, a.tiles[key], col*game.Cell, row*game.Cell+bar)
 }
@@ -231,11 +231,12 @@ func (a *signalArt) tank(s *ebiten.Image, t game.Tank, kind int, inForest bool) 
 	}
 	key := [4]int{kind, int(t.Facing), phase, shade}
 	if a.tanks[key] == nil {
-		a.tanks[key] = ebiten.NewImageFromImage(artTank(key[0], key[1], key[2], key[3]))
+		a.tanks[key] = ebiten.NewImageFromImage(signalTank16(key[0], key[1], key[2], key[3]))
 	}
 	drawArtImage(s, a.tanks[key], t.Pos.X-7, t.Pos.Y+bar-7)
 }
 func (a *signalArt) shot(s *ebiten.Image, b game.Shot) {
+	drawSignalTrail(s, b)
 	x, y := b.Pos.X, b.Pos.Y+bar
 	rect(s, x-2, y-2, 5, 5, rgb(17, 22, 31))
 	c := rgb(255, 223, 142)
