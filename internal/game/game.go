@@ -62,6 +62,8 @@ type Level struct {
 	Rows []string
 }
 type World struct {
+	Coop                                                           bool
+	Second                                                         Teammate
 	Level                                                          Level
 	Tiles                                                          [][]byte
 	Player                                                         Tank
@@ -195,7 +197,10 @@ func (w *World) move(t *Tank, d Dir, speed, enemyIndex int) bool {
 	if !w.walkable(p) {
 		return false
 	}
-	if enemyIndex >= 0 && overlaps(p, w.Player.Pos, 10) {
+	if t != &w.Player && w.Lives > 0 && overlaps(p, w.Player.Pos, 10) {
+		return false
+	}
+	if w.Coop && w.Second.Lives > 0 && t != &w.Second.Tank && overlaps(p, w.Second.Tank.Pos, 10) {
 		return false
 	}
 	for i, e := range w.Foes {
@@ -216,7 +221,10 @@ func (w *World) fire(t *Tank, friendly bool) {
 		if t.Kind == Gunner {
 			t.Cooldown = 50
 		}
-	} else if w.Tick < w.PowerUntil {
+		if w.Coop {
+			t.Cooldown = t.Cooldown * 3 / 4
+		}
+	} else if (t == &w.Second.Tank && w.Tick < w.Second.PowerUntil) || (t != &w.Second.Tank && w.Tick < w.PowerUntil) {
 		t.Cooldown = 9
 	}
 	w.Shots = append(w.Shots, Shot{Pos: Delta(t.Pos, t.Facing, 5), Heading: t.Facing, Friendly: friendly})
@@ -232,12 +240,18 @@ func (w *World) spawn() Point {
 	return w.Player.Pos
 }
 func (w *World) respawn() (Point, bool) {
-	preferred := w.spawn()
+	var teammate *Tank
+	if w.Coop && w.Second.Lives > 0 {
+		teammate = &w.Second.Tank
+	}
+	return w.respawnNear(w.spawn(), teammate)
+}
+func (w *World) respawnNear(preferred Point, teammate *Tank) (Point, bool) {
 	best, found, distance := Point{}, false, 0
 	for y, row := range w.Tiles {
 		for x := range row {
 			p := Point{x*Cell + Cell/2, y*Cell + Cell/2}
-			if !w.walkable(p) {
+			if !w.walkable(p) || (teammate != nil && overlaps(p, teammate.Pos, 10)) {
 				continue
 			}
 			occupied := false
@@ -277,6 +291,7 @@ func (w *World) shots() {
 					w.BaseDestroyed = true
 				}
 				alive = false
+
 			}
 			if !alive {
 				break
@@ -294,22 +309,13 @@ func (w *World) shots() {
 						break
 					}
 				}
-			} else if overlaps(s.Pos, w.Player.Pos, 5) {
+			} else if w.Lives > 0 && overlaps(s.Pos, w.Player.Pos, 5) {
 				alive = false
-				if w.Tick < w.ShieldUntil {
-					break
-				}
-				w.Lives--
-				w.SlideTicks = 0
-				if w.Lives == 0 {
-					w.Status = Lost
-				} else {
-					if p, ok := w.respawn(); ok {
-						w.Player = Tank{Pos: p, Facing: North, Cooldown: 20}
-					} else {
-						w.Status = Lost
-					}
-				}
+				w.hitPlayer(false)
+			} else if w.Coop && w.Second.Lives > 0 && overlaps(s.Pos, w.Second.Tank.Pos, 5) {
+				alive = false
+				w.hitPlayer(true)
+
 			}
 			if !alive {
 				break
@@ -324,12 +330,18 @@ func (w *World) shots() {
 	}
 	w.Shots = survivors
 }
-func (w *World) Step(in Input) {
+func (w *World) Step(in Input) { w.step(in, Input{}) }
+
+func (w *World) step(in, second Input) {
 	if in.Restart {
+		coop := w.Coop
 		*w = *New(w.Level)
+		if coop {
+			w.EnableCoop()
+		}
 		return
 	}
-	if in.Pause {
+	if in.Pause || second.Pause {
 		switch w.Status {
 		case Playing:
 			w.Status = Paused
@@ -342,28 +354,31 @@ func (w *World) Step(in Input) {
 		return
 	}
 	w.Tick++
-	if w.Player.Cooldown > 0 {
-		w.Player.Cooldown--
-	}
-	speed := 2
-	if w.Tick < w.SpeedUntil {
-		speed = 3
-	}
-	direction := in.Move
-	if direction == Stay && w.SlideTicks > 0 {
-		direction = w.Slide
-		w.SlideTicks--
-	}
-	if w.move(&w.Player, direction, speed, -1) {
-		if w.tile(w.Player.Pos) == '=' && in.Move != Stay {
-			w.Slide, w.SlideTicks = direction, 6
+
+	firstTurn := func() {
+		if w.Lives > 0 {
+			w.stepPlayer(&w.Player, in, w.SpeedUntil, &w.Slide, &w.SlideTicks)
+			w.collect()
+			if in.Fire {
+				w.fire(&w.Player, true)
+			}
 		}
-	} else {
-		w.SlideTicks = 0
 	}
-	w.collect()
-	if in.Fire {
-		w.fire(&w.Player, true)
+	secondTurn := func() {
+		if w.Coop && w.Second.Lives > 0 {
+			w.stepPlayer(&w.Second.Tank, second, w.Second.SpeedUntil, &w.Second.Slide, &w.Second.SlideTicks)
+			w.collectSecond()
+			if second.Fire {
+				w.fire(&w.Second.Tank, true)
+			}
+		}
+	}
+	if w.Coop && w.Tick%2 == 0 {
+		secondTurn()
+		firstTurn()
+	} else {
+		firstTurn()
+		secondTurn()
 	}
 	if len(w.Foes) == 0 {
 		w.Status = Won

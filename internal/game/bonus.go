@@ -49,21 +49,31 @@ func (b BonusKind) Label() string {
 }
 
 func (w *World) collect() {
+	w.collectFor(false)
+}
+
+func (w *World) collectSecond() { w.collectFor(true) }
+
+func (w *World) collectFor(second bool) {
+	tank, lives, shield, power, speed := &w.Player, &w.Lives, &w.ShieldUntil, &w.PowerUntil, &w.SpeedUntil
+	if second {
+		tank, lives, shield, power, speed = &w.Second.Tank, &w.Second.Lives, &w.Second.ShieldUntil, &w.Second.PowerUntil, &w.Second.SpeedUntil
+	}
 	keep := w.Pickups[:0]
 	for _, pickup := range w.Pickups {
-		if !overlaps(w.Player.Pos, pickup.Pos, 6) {
+		if !overlaps(tank.Pos, pickup.Pos, 6) {
 			keep = append(keep, pickup)
 			continue
 		}
 		switch pickup.Kind {
 		case ExtraLife:
-			w.Lives++
+			(*lives)++
 		case Shield:
-			w.ShieldUntil = w.Tick + ShieldTicks
+			*shield = w.Tick + ShieldTicks
 		case Power:
-			w.PowerUntil = w.Tick + PowerTicks
+			*power = w.Tick + PowerTicks
 		case Speed:
-			w.SpeedUntil = w.Tick + SpeedTicks
+			*speed = w.Tick + SpeedTicks
 		case Freeze:
 			w.FreezeUntil = w.Tick + FreezeTicks
 		case Blast:

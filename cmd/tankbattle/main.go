@@ -16,30 +16,57 @@ import (
 const bar = 20
 
 type app struct {
-	campaign                *game.Campaign
-	levels                  []game.Level
-	menu                    bool
-	menuDraws               int
-	age, smokeFrames, draws int
+	campaign                                    *game.Campaign
+	levels                                      []game.Level
+	menu                                        bool
+	menuDraws                                   int
+	age, smokeFrames, draws                     int
+	settings, capture, smokeCoop, suppressEnter bool
+	selected                                    int
+	keyMessage                                  string
+	keyConfigPath                               string
+	keys                                        game.Keys
 }
 
 func (a *app) Layout(_, _ int) (int, int) {
 	return len(a.levels[0].Rows[0]) * game.Cell, len(a.levels[0].Rows)*game.Cell + bar
 }
+func (a *app) start(coop bool) {
+	if coop {
+		a.campaign, _ = game.NewCoopCampaign(a.levels)
+	} else {
+		a.campaign, _ = game.NewCampaign(a.levels)
+	}
+	a.menu = false
+	a.suppressEnter = ebiten.IsKeyPressed(ebiten.KeyEnter)
+}
 func (a *app) Update() error {
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	}
+	if a.settings {
+		a.updateSettings()
+		return nil
+	}
 	confirm := inpututil.IsKeyJustPressed(ebiten.KeyEnter)
 	if a.menu {
-		if confirm || (a.smokeFrames > 0 && a.menuDraws > 0) {
-			a.menu = false
+		switch {
+		case inpututil.IsKeyJustPressed(ebiten.KeyF1):
+			a.settings = true
+			if a.keyMessage == "" {
+				a.keyMessage = "ARROWS TO SELECT"
+			}
+		case a.smokeFrames > 0 && a.menuDraws > 0:
+			a.start(a.smokeCoop)
+		case inpututil.IsKeyJustPressed(ebiten.KeyDigit2):
+			a.start(true)
+		case confirm:
+			a.start(false)
 		}
 		return nil
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyM) {
 		a.menu = true
-		a.campaign, _ = game.NewCampaign(a.levels)
 		return nil
 	}
 	if a.campaign.Finished {
@@ -48,32 +75,44 @@ func (a *app) Update() error {
 	w := a.campaign.World
 	if confirm && w.Status == game.Won {
 		a.campaign.Advance()
+		a.suppressEnter = true
 		return nil
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
 		a.campaign.Retry()
 		return nil
 	}
-	in := game.Input{Fire: ebiten.IsKeyPressed(ebiten.KeySpace), Pause: inpututil.IsKeyJustPressed(ebiten.KeyEscape)}
-	switch {
-	case ebiten.IsKeyPressed(ebiten.KeyW):
-		in.Move = game.North
-	case ebiten.IsKeyPressed(ebiten.KeyD):
-		in.Move = game.East
-	case ebiten.IsKeyPressed(ebiten.KeyS):
-		in.Move = game.South
-	case ebiten.IsKeyPressed(ebiten.KeyA):
-		in.Move = game.West
+	if !ebiten.IsKeyPressed(ebiten.KeyEnter) {
+		a.suppressEnter = false
+	}
+	first, second := a.readInput(0), a.readInput(1)
+	first.Pause = inpututil.IsKeyJustPressed(ebiten.KeyEscape)
+	if a.suppressEnter {
+		if a.keys[0][game.Fire] == "ENTER" {
+			first.Fire = false
+		}
+		if a.keys[1][game.Fire] == "ENTER" {
+			second.Fire = false
+		}
 	}
 	if a.smokeFrames > 0 {
-		in.Move, in.Fire = game.West, true
+		first.Move, first.Fire = game.West, true
+		second.Move, second.Fire = game.North, true
 		a.age++
 		if a.age >= a.smokeFrames && w.Tick >= a.smokeFrames-1 && a.draws > 0 {
-			fmt.Printf("MVP SMOKE OK levels=%d menuDraws=%d updates=%d draws=%d playerX=%d\n", a.campaign.Count(), a.menuDraws, w.Tick, a.draws, w.Player.Pos.X)
+			if a.smokeCoop {
+				fmt.Printf("COOP SMOKE OK levels=%d menuDraws=%d updates=%d draws=%d p1x=%d p2y=%d p1=%d p2=%d\n", a.campaign.Count(), a.menuDraws, w.Tick, a.draws, w.Player.Pos.X, w.Second.Tank.Pos.Y, w.Lives, w.Second.Lives)
+			} else {
+				fmt.Printf("MVP SMOKE OK levels=%d menuDraws=%d updates=%d draws=%d playerX=%d\n", a.campaign.Count(), a.menuDraws, w.Tick, a.draws, w.Player.Pos.X)
+			}
 			return ebiten.Termination
 		}
 	}
-	w.Step(in)
+	if w.Coop {
+		w.StepCoop(first, second)
+	} else {
+		w.Step(first)
+	}
 	return nil
 }
 func rgb(r, g, b uint8) color.RGBA { return color.RGBA{R: r, G: g, B: b, A: 255} }
@@ -92,13 +131,17 @@ func (a *app) Draw(s *ebiten.Image) {
 	a.draws++
 	w := a.campaign.World
 	s.Fill(rgb(32, 39, 50))
+	if a.settings {
+		a.drawSettings(s)
+		return
+	}
 	if a.menu {
 		a.menuDraws++
 		rect(s, 27, 52, 186, 113, rgb(19, 28, 37))
 		ebitenutil.DebugPrintAt(s, "TANK BATTLE - 8-BIT", 57, 65)
 		ebitenutil.DebugPrintAt(s, "CAMPAIGN: 5 ORIGINAL MAPS", 45, 83)
-		ebitenutil.DebugPrintAt(s, "ENTER: START CAMPAIGN", 50, 105)
-		ebitenutil.DebugPrintAt(s, "WASD: MOVE    SPACE: FIRE", 43, 127)
+		ebitenutil.DebugPrintAt(s, "ENTER: SOLO   2: CO-OP", 48, 105)
+		ebitenutil.DebugPrintAt(s, "F1: KEY SETTINGS", 69, 127)
 		ebitenutil.DebugPrintAt(s, "ESC: PAUSE   F11: FULLSCREEN", 36, 145)
 		return
 	}
@@ -146,7 +189,16 @@ func (a *app) Draw(s *ebiten.Image) {
 	if w.Tick < w.ShieldUntil {
 		rect(s, w.Player.Pos.X-7, w.Player.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 	}
-	tank(s, w.Player, rgb(104, 206, 164))
+	if w.Lives > 0 {
+		tank(s, w.Player, rgb(104, 206, 164))
+	}
+	if w.Coop && w.Second.Lives > 0 {
+		t := w.Second.Tank
+		if w.Tick < w.Second.ShieldUntil {
+			rect(s, t.Pos.X-7, t.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
+		}
+		tank(s, t, rgb(89, 157, 245))
+	}
 	for _, e := range w.Foes {
 		c := rgb(239, 144, 116)
 		switch e.Kind {
@@ -165,7 +217,11 @@ func (a *app) Draw(s *ebiten.Image) {
 	for _, b := range w.Shots {
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
-	ebitenutil.DebugPrintAt(s, fmt.Sprintf("%d/%d L:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Score, len(w.Foes)), 4, 0)
+	if w.Coop {
+		ebitenutil.DebugPrintAt(s, fmt.Sprintf("%d/%d P1:%d P2:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Second.Lives, w.Score, len(w.Foes)), 4, 0)
+	} else {
+		ebitenutil.DebugPrintAt(s, fmt.Sprintf("%d/%d L:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Score, len(w.Foes)), 4, 0)
+	}
 	second := w.Level.Name + " | BASE OK"
 	if w.BaseDestroyed {
 		second = w.Level.Name + " | BASE LOST"
@@ -227,16 +283,22 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := &app{campaign: c, levels: levels, menu: true}
+	config, configErr := game.KeyConfigPath()
+	keys, loadErr := game.LoadKeyConfig(config)
+	a := &app{campaign: c, levels: levels, menu: true, keys: keys, keyConfigPath: config}
+	if configErr != nil || loadErr != nil {
+		a.keyMessage = "DEFAULTS: SETTINGS UNAVAILABLE"
+	}
 	for _, s := range args() {
-		if s == "--smoke" {
+		if s == "--smoke" || s == "--smoke-coop" {
 			a.smokeFrames = 36
+			a.smokeCoop = s == "--smoke-coop"
 		}
 	}
 	w, h := a.Layout(0, 0)
 	ebiten.SetTPS(60)
 	ebiten.SetWindowSize(w*3, h*3)
-	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | MVP 0.1.0")
+	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | LOCAL CO-OP 0.2.0")
 	if err := ebiten.RunGame(a); err != nil {
 		log.Fatal(err)
 	}

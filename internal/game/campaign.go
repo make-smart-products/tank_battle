@@ -10,6 +10,8 @@ type Campaign struct {
 	World                  *World
 	startLives, startScore int
 	Finished               bool
+	Coop                   bool
+	startSecondLives       int
 }
 
 func NewCampaign(levels []Level) (*Campaign, error) {
@@ -20,10 +22,27 @@ func NewCampaign(levels []Level) (*Campaign, error) {
 	c.Retry()
 	return c, nil
 }
+func NewCoopCampaign(levels []Level) (*Campaign, error) {
+	c, err := NewCampaign(levels)
+	if err != nil {
+		return nil, err
+	}
+	c.Coop = true
+	c.startSecondLives = 3
+	c.Retry()
+	return c, nil
+}
+
 func (c *Campaign) Count() int { return len(c.levels) }
 func (c *Campaign) Retry() {
 	c.World = New(c.levels[c.Index])
 	c.World.Lives = c.startLives
+	if c.Coop {
+		c.World.EnableCoop()
+		if c.World.Second.Lives > 0 {
+			c.World.Second.Lives = c.startSecondLives
+		}
+	}
 	c.World.Score = c.startScore
 	c.Finished = false
 }
@@ -38,6 +57,7 @@ func (c *Campaign) Advance() bool {
 		return true
 	}
 	c.startLives, c.startScore = c.World.Lives, c.World.Score
+	c.startSecondLives = c.World.Second.Lives
 	c.Index++
 	c.Retry()
 	return true
