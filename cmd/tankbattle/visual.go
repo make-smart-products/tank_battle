@@ -204,7 +204,8 @@ func artTank(kind, facing, phase, shade int) *image.RGBA {
 
 func drawArtImage(s, tile *ebiten.Image, x, y int) {
 	o := ebiten.DrawImageOptions{}
-	o.GeoM.Translate(float64(x), float64(y))
+	o.GeoM.Scale(artScale, artScale)
+	o.GeoM.Translate(float64(x*artScale), float64(y*artScale))
 	s.DrawImage(tile, &o)
 }
 func (a *signalArt) cell(s *ebiten.Image, bit byte, col, row, tick int) {

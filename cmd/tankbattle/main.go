@@ -15,6 +15,8 @@ import (
 const bar = 20
 
 type app struct {
+	nightPreviewOff                             bool
+	spritePreviewOff                            bool
 	profile                                     game.Profile
 	practice, selectLevel                       bool
 	practiceLevel                               int
@@ -36,7 +38,7 @@ type app struct {
 }
 
 func (a *app) Layout(_, _ int) (int, int) {
-	return len(a.levels[0].Rows[0]) * game.Cell, len(a.levels[0].Rows)*game.Cell + bar
+	return len(a.levels[0].Rows[0]) * game.Cell * artScale, (len(a.levels[0].Rows)*game.Cell + bar) * artScale
 }
 func (a *app) start(coop bool) {
 	a.effects = nil
@@ -171,7 +173,7 @@ func (a *app) Update() error {
 }
 func rgb(r, g, b uint8) color.RGBA { return color.RGBA{R: r, G: g, B: b, A: 255} }
 func rect(s *ebiten.Image, x, y, w, h int, c color.Color) {
-	vector.FillRect(s, float32(x), float32(y), float32(w), float32(h), c, false)
+	vector.FillRect(s, float32(x*artScale), float32(y*artScale), float32(w*artScale), float32(h*artScale), c, false)
 }
 func tank(s *ebiten.Image, t game.Tank, c color.Color) {
 	x, y := t.Pos.X, t.Pos.Y+bar
@@ -188,6 +190,17 @@ func (a *app) Draw(s *ebiten.Image) {
 func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 	a.draws++
 	w := a.campaign.World
+	night := detail && !a.nightPreviewOff
+	look := mapLook(a.campaign.Index)
+	drawStyledTile := pilotArt.cell
+	drawStyledTank := pilotArt.tank
+	if w.Level.Name == visualPilotLevel && a.spritePreviewOff {
+		drawStyledTank = drawReliefTank
+	}
+	if w.Level.Name == visualPilotLevel && !a.spritePreviewOff {
+		drawStyledTank = drawArcadeTank
+		drawStyledTile = drawArcadeTerrain
+	}
 	s.Fill(rgb(32, 39, 50))
 	if a.selectLevel {
 		a.drawPractice(s)
@@ -217,7 +230,11 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 	for y, row := range w.Tiles {
 		for x, c := range row {
 			if detail {
-				pilotArt.cell(s, c, x, y, w.Tick)
+				if night {
+					drawNightYard(s, w, c, x, y, w.Tick, look)
+				} else {
+					drawStyledTile(s, c, x, y, w.Tick)
+				}
 				continue
 			}
 			sx, sy := x*game.Cell, y*game.Cell+bar
@@ -249,6 +266,10 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 			}
 		}
 	}
+	if night {
+		drawActionLights(s, a.effects)
+		drawStyledTank = drawChassisShadow
+	}
 	for _, p := range w.Pickups {
 		x, y := p.Pos.X, p.Pos.Y+bar
 		rect(s, x-6, y-6, 12, 12, rgb(237, 185, 74))
@@ -264,7 +285,7 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 	}
 	if w.Lives > 0 {
 		if detail {
-			pilotArt.tank(s, w.Player, artP1, false)
+			drawStyledTank(s, w.Player, artP1, false)
 		} else {
 			sprite(s, w.Player, rgb(104, 206, 164), w.Tick)
 		}
@@ -275,14 +296,14 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 			rect(s, t.Pos.X-7, t.Pos.Y+bar-7, 14, 14, rgb(105, 222, 224))
 		}
 		if detail {
-			pilotArt.tank(s, t, artP2, false)
+			drawStyledTank(s, t, artP2, false)
 		} else {
 			sprite(s, t, rgb(89, 157, 245), w.Tick)
 		}
 	}
 	for _, e := range w.Foes {
 		if detail {
-			pilotArt.tank(s, e, int(e.Kind), w.Tiles[e.Pos.Y/game.Cell][e.Pos.X/game.Cell] == '^')
+			drawStyledTank(s, e, int(e.Kind), w.Tiles[e.Pos.Y/game.Cell][e.Pos.X/game.Cell] == '^')
 			continue
 		}
 		c := rgb(239, 144, 116)
@@ -299,7 +320,11 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 		}
 		sprite(s, e, c, w.Tick)
 	}
-	a.drawEffects(s)
+	if night {
+		drawActionSparks(s, a.effects)
+	} else {
+		a.drawEffects(s)
+	}
 	for _, b := range w.Shots {
 		if detail {
 			pilotArt.shot(s, b)
@@ -308,7 +333,11 @@ func (a *app) drawFrame(s *ebiten.Image, detail bool) {
 		rect(s, b.Pos.X-1, b.Pos.Y+bar-1, 3, 3, rgb(255, 229, 140))
 	}
 	if detail {
-		drawSignalHUD(s)
+		if night {
+			nightHUD(s, w.Lives, w.Second.Lives, a.campaign.Index+1, a.campaign.Count(), len(w.Foes), w.Coop)
+		} else {
+			drawSignalHUD(s)
+		}
 	}
 	if w.Coop {
 		a.label(s, fmt.Sprintf("%d/%d P1:%d P2:%d S:%d E:%d", a.campaign.Index+1, a.campaign.Count(), w.Lives, w.Second.Lives, w.Score, len(w.Foes)), 4, 0)
@@ -400,6 +429,19 @@ func main() {
 		a.keyMessage = "DEFAULTS: SETTINGS UNAVAILABLE"
 	}
 	for _, s := range args() {
+		if s == "--signal-preview" {
+			for idx, l := range levels {
+				if l.Name == visualPilotLevel {
+					a.campaign.Index = idx
+					a.campaign.Retry()
+					a.menu = false
+					a.practice = true
+					a.progressPath = ""
+					a.keyConfigPath = ""
+					break
+				}
+			}
+		}
 		if s == "--smoke" || s == "--smoke-coop" {
 			a.smokeFrames = 36
 			a.smokeCoop = s == "--smoke-coop"
@@ -414,8 +456,8 @@ func main() {
 	a.audio.musicVol, a.audio.sfxVol = 50, 75
 	w, h := a.Layout(0, 0)
 	ebiten.SetTPS(60)
-	ebiten.SetWindowSize(w*3, h*3)
-	ebiten.SetWindowTitle("TANK BATTLE - 8-BIT | CAMPAIGN 0.9.0")
+	ebiten.SetWindowSize(w*2, h*2)
+	ebiten.SetWindowTitle("TANK BATTLE | v1.0.0")
 	if err := ebiten.RunGame(a); err != nil {
 		log.Fatal(err)
 	}

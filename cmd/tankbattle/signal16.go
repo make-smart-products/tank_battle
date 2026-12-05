@@ -92,9 +92,9 @@ func signalTank16(kind, facing, phase, shade int) *image.RGBA {
 }
 
 func drawSignalHUD(s *ebiten.Image) {
-	rect(s, 0, 0, s.Bounds().Dx(), bar, rgb(16, 23, 40))
-	rect(s, 0, bar-2, s.Bounds().Dx(), 1, rgb(36, 64, 83))
-	rect(s, 0, bar-1, s.Bounds().Dx(), 1, rgb(81, 120, 132))
+	rect(s, 0, 0, s.Bounds().Dx()/artScale, bar, rgb(16, 23, 40))
+	rect(s, 0, bar-2, s.Bounds().Dx()/artScale, 1, rgb(36, 64, 83))
+	rect(s, 0, bar-1, s.Bounds().Dx()/artScale, 1, rgb(81, 120, 132))
 }
 
 func drawSignalTrail(s *ebiten.Image, b game.Shot) {

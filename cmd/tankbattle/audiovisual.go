@@ -198,10 +198,10 @@ func sprite(s *ebiten.Image, t game.Tank, c color.Color, tick int) {
 }
 func (a *app) DrawFinalScreen(screen ebiten.FinalScreen, offscreen *ebiten.Image, _ ebiten.GeoM) {
 	b, src := screen.Bounds(), offscreen.Bounds()
-	scale, x, y := presentation.Viewport(b.Dx(), b.Dy(), src.Dx(), src.Dy())
+	scale, x, y := presentation.Viewport(b.Dx(), b.Dy(), src.Dx()/artScale, src.Dy()/artScale)
 	screen.Fill(rgb(12, 17, 24))
 	o := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
-	o.GeoM.Scale(scale, scale)
+	o.GeoM.Scale(scale/artScale, scale/artScale)
 	o.GeoM.Translate(float64(x), float64(y))
 	screen.DrawImage(offscreen, o)
 }

@@ -61,7 +61,8 @@ func (a *app) drawLabel(s *ebiten.Image, t string, x, y int, centered bool) {
 	} else if wid > float64(236-x) {
 		op.GeoM.Scale(float64(236-x)/wid, 1)
 	}
-	op.GeoM.Translate(float64(x), float64(y))
+	op.GeoM.Scale(artScale, artScale)
+	op.GeoM.Translate(float64(x*artScale), float64(y*artScale))
 	text.Draw(s, t, face, op)
 }
 
